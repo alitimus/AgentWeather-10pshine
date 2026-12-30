@@ -10,7 +10,7 @@ permissions:
 jobs:
   tests:
     name: Install dependencies and run pytest
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
           python -m pytest -q tests | tee "$RUNNER_TEMP/pytest.txt"
           {
             echo '### AgentWeather tests'
-            echo "Dependencies installed. Python $(python -V | cut -d ' ' -f2) on Ubuntu 24.04."
+            echo "Dependencies installed. Python $(python -V | cut -d ' ' -f2) on $RUNNER_OS."
             echo '~~~text'
             tail -n 1 "$RUNNER_TEMP/pytest.txt"
             echo '~~~'
@@ -38,7 +38,7 @@ jobs:
 
   docker:
     name: Build Docker image and run dashboard
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
