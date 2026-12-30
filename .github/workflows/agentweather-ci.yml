@@ -1,0 +1,81 @@
+name: AgentWeather CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Install dependencies and run pytest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-pipeline.txt -r dashboard/requirements.txt pytest
+      - name: Run agent and dashboard tests
+        env:
+          AGENTWEATHER_STORE: local
+        run: |
+          set -o pipefail
+          python -m pytest -q tests | tee "$RUNNER_TEMP/pytest.txt"
+          {
+            echo '### AgentWeather tests'
+            echo "Dependencies installed. Python $(python -V | cut -d ' ' -f2) on Ubuntu 24.04."
+            echo '~~~text'
+            tail -n 1 "$RUNNER_TEMP/pytest.txt"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docker:
+    name: Build Docker image and run dashboard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
+      - name: Build Docker image
+        run: docker compose build dashboard
+      - name: Start dashboard and wait for health check
+        run: docker compose up -d --no-build --wait --wait-timeout 180 dashboard
+      - name: Show running container
+        run: |
+          set -euo pipefail
+          id="$(docker compose ps -q dashboard)"
+          test -n "$id"
+          health="$(docker inspect --format '{{.State.Health.Status}}' "$id")"
+          test "$health" = 'healthy'
+          status="$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://localhost:8501/_stcore/health)"
+          test "$status" = 200
+          echo
+          docker compose ps dashboard
+          {
+            docker inspect --format 'Image: {{.Config.Image}}' "$id"
+            docker inspect --format 'Status: {{.State.Status}} ({{.State.Health.Status}})' "$id"
+            docker ps --filter "id=$id" --format 'Ports: {{.Ports}}'
+          } | tee "$RUNNER_TEMP/container.txt"
+          {
+            echo '### Docker image build and dashboard health'
+            echo "GET http://localhost:8501/_stcore/health returned HTTP $status"
+            echo '~~~text'
+            cat "$RUNNER_TEMP/container.txt"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Show diagnostics on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 50 dashboard
+      - name: Stop the temporary dashboard
+        if: always()
+        run: docker compose down
